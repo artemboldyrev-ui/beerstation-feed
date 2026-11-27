@@ -36,9 +36,9 @@ USER_AGENT = "BeerStation-FeedGenerator/1.0 (+https://www.beerstation.sk)"
 
 # --- Nastavenia, ktoré treba overiť / doplniť ------------------------------
 FREE_SHIPPING_FROM = 70.0          # doprava zdarma od (EUR s DPH)
-HEUREKA_DELIVERY = [               # TODO: doplniť skutočných prepravcov a ceny
+HEUREKA_DELIVERY = [               # podľa nastavení e-shopu (bežní zákazníci), 27.11.2026
     # (ID prepravcu podľa Heureky, cena s DPH, cena pri dobierke)
-    ("PACKETA", 3.90, None),
+    ("DPD", 3.99, None),           # Kuriér DPD 3,99 €, od 70 € zdarma
 ]
 EXCLUDE_KEGS = True                # sudy (KEG/KeyKeg) do feedu nedávať
 ONLY_IN_STOCK = True

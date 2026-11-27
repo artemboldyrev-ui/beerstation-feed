@@ -42,5 +42,5 @@ Na registráciu stačí dočasná adresa. Vlastnú doménu môžete doplniť ked
 
 ## Pred spustením ešte doplniť
 - Stránka **Doprava a platby** na webe je prázdna – Heureka aj Google ju kontrolujú.
-- Ceny dopravy pošlite – upravím ich vo feede (teraz zástupná hodnota 3,90 €, zadarmo nad 70 €).
+- Doprava vo feede: Kuriér DPD 3,99 €, zadarmo od 70 € (podľa nastavení e-shopu).
 - Odporúčaná veková brána 18+ na webe (alkohol).
