@@ -24,6 +24,7 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,7 +42,7 @@ HEUREKA_DELIVERY = [               # TODO: doplniť skutočných prepravcov a ce
 ]
 EXCLUDE_KEGS = True                # sudy (KEG/KeyKeg) do feedu nedávať
 ONLY_IN_STOCK = True
-WORKERS = 4                        # počet súbežných stiahnutí (šetrne k webu)
+WORKERS = 3                        # počet súbežných stiahnutí (šetrne k webu)
 DELAY = 0.25                       # pauza medzi požiadavkami na jedno vlákno (s)
 
 # Google kategórie (https://www.google.com/basepages/producttype/taxonomy-with-ids.sk-SK.txt)
@@ -58,13 +59,17 @@ META_DESC_RE = re.compile(r'<meta\s+name="description"\s+content="([^"]*)"', re.
 KEG_RE = re.compile(r'(key\s?keg|kekeg|\bkeg\b|\b[1-5][0-9]\s?l\b)', re.I)
 
 
-def fetch(url: str, retries: int = 3) -> str:
+def fetch(url: str, retries: int = 5) -> str:
     last = None
     for attempt in range(retries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=30) as r:
                 return r.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as e:
+            last = e
+            # 429 = web je preťažený -> počkať dlhšie (15, 30, 45, 60 s)
+            time.sleep(15 * (attempt + 1) if e.code == 429 else 2 * (attempt + 1))
         except Exception as e:  # noqa: BLE001
             last = e
             time.sleep(2 * (attempt + 1))
