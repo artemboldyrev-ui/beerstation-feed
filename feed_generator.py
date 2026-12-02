@@ -36,9 +36,9 @@ USER_AGENT = "BeerStation-FeedGenerator/1.0 (+https://www.beerstation.sk)"
 
 # --- Nastavenia, ktoré treba overiť / doplniť ------------------------------
 FREE_SHIPPING_FROM = 70.0          # doprava zdarma od (EUR s DPH)
-HEUREKA_DELIVERY = [               # podľa nastavení e-shopu (bežní zákazníci), 27.11.2026
+HEUREKA_DELIVERY = [               # podľa objednávkového procesu na webe (kontrola Heureky 1.12.2026)
     # (ID prepravcu podľa Heureky, cena s DPH, cena pri dobierke)
-    ("DPD", 3.99, None),           # Kuriér DPD 3,99 €, od 70 € zdarma
+    ("DPD", 4.99, None),           # Kuriér DPD 4,99 €, od 70 € zdarma
 ]
 EXCLUDE_KEGS = True                # sudy (KEG/KeyKeg) do feedu nedávať
 ONLY_IN_STOCK = True
@@ -54,6 +54,9 @@ GOOGLE_CATEGORY_DEFAULT = 413      # Jedlo, nápoje a tabak > Nápoje
 # ---------------------------------------------------------------------------
 
 LD_RE = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S | re.I)
+# Dostupnosť z HTML stránky – JSON-LD na webe uvádza „InStock“ aj pri vypredaných produktoch (zistila Heureka 1.12.2026).
+STOCK_RE = re.compile(r'class="\s*prod_in_stock_info"[^>]*data-stock="(-?[\d.,]+)"')
+AVAIL_RE = re.compile(r'class="shop_product_availability_value[^"]*"\s+title="([^"]*)"')
 META_DESC_RE = re.compile(r'<meta\s+name="description"\s+content="([^"]*)"', re.I)
 # sudy: KEG, KeyKeg, preklep "KeKeg", alebo objem 10–59 litrov v názve (napr. "30L")
 KEG_RE = re.compile(r'(key\s?keg|kekeg|\bkeg\b|\b[1-5][0-9]\s?l\b)', re.I)
@@ -114,6 +117,11 @@ def parse_product(url: str) -> dict | None:
         # meta description je na webe často všeobecná – vtedy radšej poskladáme vlastný popis
         desc = generic if generic and product.get("name", "") in generic else ""
     categories = [c for c in crumbs[:-1] if c]  # posledná položka = samotný produkt
+    sm, am = STOCK_RE.search(page), AVAIL_RE.search(page)
+    stock = float(sm.group(1).replace(",", ".")) if sm else None
+    avail_text = html.unescape(am.group(1)).strip() if am else ""
+    # skladom len vtedy, keď web ukazuje „Skladom“ a kladný počet kusov (bez týchto údajov radšej nie)
+    in_stock = stock is not None and stock > 0 and avail_text.lower().startswith("skladom")
     return {
         "id": str(product.get("sku") or "").strip(),
         "name": html.unescape(product.get("name", "")).strip(),
@@ -123,7 +131,9 @@ def parse_product(url: str) -> dict | None:
         "image": image,
         "price": float(offer.get("price") or 0),
         "currency": offer.get("priceCurrency", "EUR"),
-        "in_stock": "InStock" in str(offer.get("availability", "")),
+        "in_stock": in_stock,
+        "stock": stock,
+        "avail_text": avail_text,
         "categories": categories,
     }
 
@@ -274,6 +284,7 @@ def main() -> int:
         "nacitane": len(parsed),
         "vo_feede": len(kept),
         "vynechane": skipped,
+        "dostupnost_na_webe": {k: sum(1 for p in parsed if p["avail_text"] == k) for k in sorted({p["avail_text"] for p in parsed})},
         "chyby": len(errors),
         "ukazka_chyb": errors[:10],
     }

@@ -8,7 +8,7 @@ Feedy sa generujú každý deň automaticky z verejného webu beerstation.sk
 - Report posledného behu: https://feed.beerstation.sk/report.json
 
 ## Čo je vo feede
-- len produkty **skladom**, s cenou > 0 a obrázkom
+- len produkty **skladom** (na webe „Skladom“ a počet kusov > 0 – JSON-LD dostupnosť je nespoľahlivá), s cenou > 0 a obrázkom
 - **bez sudov** (KEG / KeyKeg / 10–59 L)
 - cena **s DPH** (rovnaká ako na webe)
 
