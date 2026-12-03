@@ -24,6 +24,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -51,6 +52,55 @@ GOOGLE_CATEGORY_BY_TOP = {
     "víno": 421,    # ... > Alkoholické nápoje > Víno
 }
 GOOGLE_CATEGORY_DEFAULT = 413      # Jedlo, nápoje a tabak > Nápoje
+
+# Kategórie Heureky (https://www.heureka.sk/direct/xml-export/shops/heureka-sekce.xml)
+_ALKO = "Heureka.sk | Jedlo a nápoje | Alkoholické nápoje | "
+_NEALKO = "Heureka.sk | Jedlo a nápoje | Nealkoholické nápoje | "
+_DARCEKY = "Heureka.sk | Hobby | Zábava | Originálne darčeky | "
+_SPOTREBICE = "Heureka.sk | Domáce a osobné spotrebiče | Kuchynské spotrebiče | "
+_DAMSKE = "Heureka.sk | Oblečenie, obuv a doplnky | Dámske oblečenie | "
+_PANSKE = "Heureka.sk | Oblečenie, obuv a doplnky | Pánske oblečenie | "
+# (kategória na webe, názov produktu, kategória Heureky) – regulárne výrazy bez diakritiky, malými písmenami.
+# Platí prvé pravidlo, ktoré sedí; bez zhody ostane kategória z webu (zoznam je v report.json).
+HEUREKA_CATEGORY_RULES = [
+    (r"", r"poukazk", _DARCEKY + "Darčekové poukazy"),
+    (r"", r"adventny kalendar", "Heureka.sk | Bývanie a doplnky | Bytové dekorácie | Sviatočné dekorácie | Vianoce | Adventné kalendáre"),
+    # prázdne krabice, prepravky a fľaše nemajú na Heureke vhodnú kategóriu
+    (r"", r"prazdna|^(bs|stern) darcekova krabica|prepravka|zalohovan|plastov[ae] flas", None),
+    (r"^(doplnkovy produkt|pivovar|vianoce|pivo)", r"\b(sada|set)\b|darcekove balenie", _DARCEKY + "Darčekové koše"),
+    (r"^doplnkovy produkt", r"^pohar", "Heureka.sk | Bývanie a doplnky | Bytové doplnky | Doplnky do kuchyne | Stolovanie | Poháre"),
+    (r"merch", r"damsk.*mikina", _DAMSKE + "Dámské mikiny a svetry | Dámske mikiny"),
+    (r"merch", r"damsk.*tricko", _DAMSKE + "Dámske tričká a tielka | Dámske tričká"),
+    (r"merch", r"pansk.*mikina", _PANSKE + "Pánske mikiny a svetre | Pánske mikiny"),
+    (r"merch", r"pansk.*tricko", _PANSKE + "Pánske tričká a tielka | Pánske tričká"),
+    (r"pochutiny", r"lupienky|chips", "Heureka.sk | Jedlo a nápoje | Trvanlivé potraviny | Slané snacky | Chipsy a lupienky"),
+    (r"^limonady|^pivovar", r"sirup|monin", _NEALKO + "Šťavy a sirupy"),
+    (r"^limonady|^pivovar", r"limonad", _NEALKO + "Limonády"),
+    (r"^pivo( |$)", r"", _ALKO + "Pivá"),
+    (r"^pivovar|^vianoce", r"\d\s*°|suchy februar", _ALKO + "Pivá"),
+    (r"^alkohol", r"absinth", _ALKO + "Absinthy"),
+    (r"^alkohol", r"vermuth|vermut", _ALKO + "Vermuty"),
+    (r"^alkohol", r"tequila|herradura", _ALKO + "Tequily"),
+    (r"^alkohol", r"brandy|konak", _ALKO + "Brandy"),
+    (r"^alkohol", r"borovicka|slivovica", _ALKO + "Pálenky"),
+    (r"^alkohol \| gin", r"", _ALKO + "Giny"),
+    (r"^alkohol \| rum", r"", _ALKO + "Rumy"),
+    (r"^alkohol \| vodka", r"", _ALKO + "Vodky"),
+    (r"^alkohol \| whisky", r"", _ALKO + "Whisky"),
+    (r"^alkohol \| likery", r"", _ALKO + "Likéry"),
+    (r"^alkohol \| ovocne destilaty", r"", _ALKO + "Pálenky"),
+    (r"^alkohol \| sampanske|^vino \| sumive", r"", _ALKO + "Šumivé vína a šampanské"),
+    (r"^vino", r"frizzante", _ALKO + "Šumivé vína a šampanské"),
+    (r"^vino \| cider", r"", _ALKO + "Cidery"),
+    (r"^vino \| spritz", r"", _ALKO + "Miešané nápoje"),
+    (r"^vino", r"", _ALKO + "Vína"),
+    (r"^zariadenia \| chladiace boxy", r"", "Heureka.sk | Veľké spotrebiče | Spotrebiče do kuchyne | Varenie a ohrievanie | Vybavenie profesionálnych kuchýň | Gastro chladničky"),
+    (r"^zariadenia \| prenosne vycapy", r"", _SPOTREBICE + "Príprava nápojov | Výčapné zariadenie"),
+    (r"^zariadenia", r"podstolovy chladic", _SPOTREBICE + "Príprava nápojov | Výčapné zariadenie"),
+    (r"^zariadenia", r"", _SPOTREBICE + "Príslušenstvo ku kuchynským spotrebičom | Príslušenstvo k výčapným zariadeniam"),
+]
+# služby – na Heureku nepatria
+HEUREKA_EXCLUDE_RE = re.compile(r"^pren[aá]jom\b", re.I)
 # ---------------------------------------------------------------------------
 
 LD_RE = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S | re.I)
@@ -168,21 +218,40 @@ def x(s) -> str:
     return escape(str(s), {'"': "&quot;"})
 
 
+def plain(s: str) -> str:
+    """malé písmená bez diakritiky (° ostáva)"""
+    return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if not unicodedata.combining(c))
+
+
+def heureka_category(p: dict) -> str | None:
+    path, name = plain(" | ".join(c.strip() for c in p["categories"])), plain(p["name"])
+    for cat_re, name_re, target in HEUREKA_CATEGORY_RULES:
+        if re.search(cat_re, path) and re.search(name_re, name):
+            return target
+    return None
+
+
+def heureka_name(p: dict) -> str:
+    # zákazníci hľadajú „Funky Fluid“, na webe je skratka „FF“
+    return re.sub(r"^FF\b", "Funky Fluid", p["name"]) if p["brand"] == "Funky Fluid" else p["name"]
+
+
 def write_heureka(products: list[dict], path: Path) -> None:
     out = ['<?xml version="1.0" encoding="utf-8"?>', "<SHOP>"]
     for p in products:
         out.append("  <SHOPITEM>")
         out.append(f"    <ITEM_ID>{x(p['id'])}</ITEM_ID>")
-        out.append(f"    <PRODUCTNAME>{x(p['name'])}</PRODUCTNAME>")
-        out.append(f"    <PRODUCT>{x(p['name'])}</PRODUCT>")
+        out.append(f"    <PRODUCTNAME>{x(heureka_name(p))}</PRODUCTNAME>")
+        out.append(f"    <PRODUCT>{x(heureka_name(p))}</PRODUCT>")
         out.append(f"    <DESCRIPTION>{x(description_for(p))}</DESCRIPTION>")
         out.append(f"    <URL>{x(p['url'])}</URL>")
         out.append(f"    <IMGURL>{x(p['image'])}</IMGURL>")
         out.append(f"    <PRICE_VAT>{p['price']:.2f}</PRICE_VAT>")
         if p["brand"]:
             out.append(f"    <MANUFACTURER>{x(p['brand'])}</MANUFACTURER>")
-        if p["categories"]:
-            out.append(f"    <CATEGORYTEXT>{x(' | '.join(p['categories']))}</CATEGORYTEXT>")
+        category = heureka_category(p) or " | ".join(p["categories"])
+        if category:
+            out.append(f"    <CATEGORYTEXT>{x(category)}</CATEGORYTEXT>")
         out.append("    <DELIVERY_DATE>0</DELIVERY_DATE>")
         for carrier, price, cod in HEUREKA_DELIVERY:
             dp = 0.0 if p["price"] >= FREE_SHIPPING_FROM else price
@@ -275,7 +344,8 @@ def main() -> int:
             skipped[why] = skipped.get(why, 0) + 1
     kept.sort(key=lambda p: p["name"])
 
-    write_heureka(kept, out_dir / "heureka.xml")
+    heureka = [p for p in kept if not HEUREKA_EXCLUDE_RE.search(p["name"])]
+    write_heureka(heureka, out_dir / "heureka.xml")
     write_google(kept, out_dir / "google.xml")
 
     report = {
@@ -283,6 +353,8 @@ def main() -> int:
         "v_sitemap": len(urls),
         "nacitane": len(parsed),
         "vo_feede": len(kept),
+        "vo_feede_heureka": len(heureka),
+        "heureka_bez_kategorie": [p["name"] for p in heureka if not heureka_category(p)],
         "vynechane": skipped,
         "dostupnost_na_webe": {k: sum(1 for p in parsed if p["avail_text"] == k) for k in sorted({p["avail_text"] for p in parsed})},
         "chyby": len(errors),
