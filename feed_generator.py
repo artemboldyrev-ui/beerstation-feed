@@ -46,12 +46,29 @@ ONLY_IN_STOCK = True
 WORKERS = 3                        # počet súbežných stiahnutí (šetrne k webu)
 DELAY = 0.25                       # pauza medzi požiadavkami na jedno vlákno (s)
 
-# Google kategórie (https://www.google.com/basepages/producttype/taxonomy-with-ids.sk-SK.txt)
-GOOGLE_CATEGORY_BY_TOP = {
-    "pivo": 414,    # Jedlo, nápoje a tabak > Nápoje > Alkoholické nápoje > Pivo
-    "víno": 421,    # ... > Alkoholické nápoje > Víno
+# Google kategórie podľa poslednej úrovne kategórie Heureky; bez zhody si kategóriu určí Google sám.
+# (https://www.google.com/basepages/producttype/taxonomy-with-ids.sk-SK.txt)
+GOOGLE_CATEGORY = {
+    "Pivá": 414, "Vína": 421, "Šumivé vína a šampanské": 421, "Vermuty": 421, "Cidery": 6761,
+    "Rumy": 2605, "Giny": 1671, "Vodky": 2107, "Whisky": 1926, "Likéry": 2933, "Tequily": 2220,
+    "Brandy": 2364, "Absinthy": 505761, "Pálenky": 417, "Miešané nápoje": 5887,
+    # darčekové sady a kalendáre obsahujú alkohol – pre Google musia byť označené ako alkohol
+    "Darčekové koše": 499676, "Adventné kalendáre": 499676,
+    "Šťavy a sirupy": 413, "Limonády": 413, "Poháre": 674, "Darčekové poukazy": 53,
+    "Dámske tričká": 212, "Dámske mikiny": 212, "Pánske tričká": 212, "Pánske mikiny": 212,
+    "Výčapné zariadenie": 1817, "Príslušenstvo k výčapným zariadeniam": 1817, "Gastro chladničky": 686,
 }
-GOOGLE_CATEGORY_DEFAULT = 413      # Jedlo, nápoje a tabak > Nápoje
+
+# Výrobca podľa názvu, keď na webe nie je vyplnený (len nápoje a zariadenia PEGAS)
+KNOWN_BRANDS = [
+    "9 Mile", "Absolut", "Amaretto Disaronno", "Ballantine's", "Beefeater", "Belvedere", "Božkov", "Bushmills", "Campari",
+    "Captain Morgan", "Citadelle", "Cointreau", "Diplomático", "Dos Maderas", "El Jimador", "Fernet Stock", "Gin Mare",
+    "Gordon's", "Havana Club", "Hennessy", "Herradura", "Chateau Freistadt", "Jack Daniel's", "Jameson", "Jim Beam",
+    "Johnnie Walker", "Jose Cuervo", "Larios", "Malfy", "Martini", "Metaxa", "Millonario", "Monin", "Monkey 47",
+    "Mr. Black", "Nikka", "Olmeca", "Passoa", "PEGAS", "Planteray", "Plantation", "Pútec", "R.Jelínek", "Ron Espero",
+    "Slane", "Smirnoff", "Tatratea", "The Demon's Share", "Tia Maria", "Tullamore Dew", "Unicum", "Vinberg",
+    "Vladár a syn", "Žufánek",
+]
 
 # Kategórie Heureky (https://www.heureka.sk/direct/xml-export/shops/heureka-sekce.xml)
 _ALKO = "Heureka.sk | Jedlo a nápoje | Alkoholické nápoje | "
@@ -99,8 +116,8 @@ HEUREKA_CATEGORY_RULES = [
     (r"^zariadenia", r"podstolovy chladic", _SPOTREBICE + "Príprava nápojov | Výčapné zariadenie"),
     (r"^zariadenia", r"", _SPOTREBICE + "Príslušenstvo ku kuchynským spotrebičom | Príslušenstvo k výčapným zariadeniam"),
 ]
-# služby – na Heureku nepatria
-HEUREKA_EXCLUDE_RE = re.compile(r"^pren[aá]jom\b", re.I)
+# služby – do produktových feedov nepatria
+SERVICE_RE = re.compile(r"^pren[aá]jom\b", re.I)
 # ---------------------------------------------------------------------------
 
 LD_RE = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S | re.I)
@@ -188,6 +205,14 @@ def parse_product(url: str) -> dict | None:
     }
 
 
+def brand_for(p: dict) -> str:
+    top = p["categories"][0] if p["categories"] else ""
+    if p["brand"] or top not in ("Alkohol", "Víno", "Limonády / Nealko", "Zariadenia"):
+        return p["brand"]
+    name = plain(p["name"]).replace("’", "'")
+    return next((b for b in KNOWN_BRANDS if re.search(rf"(?<!\w){re.escape(plain(b))}(?!\w)", name)), "")
+
+
 def keep(p: dict) -> tuple[bool, str]:
     if not p["id"] or not p["name"]:
         return False, "chýba ID/názov"
@@ -199,6 +224,8 @@ def keep(p: dict) -> tuple[bool, str]:
         return False, "nie je skladom"
     if EXCLUDE_KEGS and (KEG_RE.search(p["name"]) or any("sud" in c.lower() for c in p["categories"])):
         return False, "sud"
+    if SERVICE_RE.search(p["name"]):
+        return False, "služba"
     return True, ""
 
 
@@ -276,8 +303,7 @@ def write_google(products: list[dict], path: Path) -> None:
         "    <description>Remeselné pivo, víno a doplnky</description>",
     ]
     for p in products:
-        top = p["categories"][0].lower() if p["categories"] else ""
-        gcat = GOOGLE_CATEGORY_BY_TOP.get(top, GOOGLE_CATEGORY_DEFAULT)
+        gcat = GOOGLE_CATEGORY.get((heureka_category(p) or "").split(" | ")[-1])
         out.append("    <item>")
         out.append(f"      <g:id>{x(p['id'])}</g:id>")
         out.append(f"      <g:title>{x(p['name'][:150])}</g:title>")
@@ -290,7 +316,8 @@ def write_google(products: list[dict], path: Path) -> None:
         if p["brand"]:
             out.append(f"      <g:brand>{x(p['brand'])}</g:brand>")
         out.append("      <g:identifier_exists>no</g:identifier_exists>")
-        out.append(f"      <g:google_product_category>{gcat}</g:google_product_category>")
+        if gcat:
+            out.append(f"      <g:google_product_category>{gcat}</g:google_product_category>")
         if p["categories"]:
             out.append(f"      <g:product_type>{x(' > '.join(p['categories']))}</g:product_type>")
         out.append("    </item>")
@@ -331,6 +358,8 @@ def main() -> int:
             if i % 200 == 0:
                 print(f"  {i}/{len(urls)}", file=sys.stderr)
 
+    for p in parsed:
+        p["brand"] = brand_for(p)
     kept, skipped = [], {}
     seen = set()
     for p in parsed:
@@ -344,8 +373,7 @@ def main() -> int:
             skipped[why] = skipped.get(why, 0) + 1
     kept.sort(key=lambda p: p["name"])
 
-    heureka = [p for p in kept if not HEUREKA_EXCLUDE_RE.search(p["name"])]
-    write_heureka(heureka, out_dir / "heureka.xml")
+    write_heureka(kept, out_dir / "heureka.xml")
     write_google(kept, out_dir / "google.xml")
 
     report = {
@@ -353,15 +381,22 @@ def main() -> int:
         "v_sitemap": len(urls),
         "nacitane": len(parsed),
         "vo_feede": len(kept),
-        "vo_feede_heureka": len(heureka),
-        "heureka_bez_kategorie": [p["name"] for p in heureka if not heureka_category(p)],
+        "heureka_bez_kategorie": [p["name"] for p in kept if not heureka_category(p)],
         "vynechane": skipped,
+        "skladom_ale_chyba_cena_alebo_obrazok": sorted(
+            f"{p['name']} – {keep(p)[1]}" for p in parsed
+            if p["in_stock"] and keep(p)[1] in ("nulová cena", "chýba obrázok") and not KEG_RE.search(p["name"])
+        ),
         "dostupnost_na_webe": {k: sum(1 for p in parsed if p["avail_text"] == k) for k in sorted({p["avail_text"] for p in parsed})},
         "chyby": len(errors),
         "ukazka_chyb": errors[:10],
     }
     (out_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2), file=sys.stderr)
+    if len(errors) > 0.05 * len(urls):
+        # web bol preťažený – radšej nechať zverejnený včerajší feed než stratiť časť produktov
+        print(f"Príliš veľa chýb ({len(errors)}/{len(urls)}), feed sa nezverejní.", file=sys.stderr)
+        return 1
     return 0
 
 

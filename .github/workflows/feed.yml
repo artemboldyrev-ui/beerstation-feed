@@ -46,3 +46,13 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # GitHub po 60 dňoch bez zmien v repozitári vypína plánované spúšťanie – toto ho udrží zapnuté
+  keepalive:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/feed.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
