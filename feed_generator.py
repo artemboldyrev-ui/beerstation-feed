@@ -41,7 +41,7 @@ HEUREKA_DELIVERY = [               # podľa objednávkového procesu na webe (ko
     # (ID prepravcu podľa Heureky, cena s DPH, cena pri dobierke)
     ("DPD", 4.99, None),           # Kuriér DPD 4,99 €, od 70 € zdarma
 ]
-EXCLUDE_KEGS = True                # sudy (KEG/KeyKeg) do feedu nedávať
+HEUREKA_KEGS = False               # sudy (KEG/KeyKeg) na Heureku nedávať; v Google feede sú
 ONLY_IN_STOCK = True
 WORKERS = 3                        # počet súbežných stiahnutí (šetrne k webu)
 DELAY = 0.25                       # pauza medzi požiadavkami na jedno vlákno (s)
@@ -116,8 +116,8 @@ HEUREKA_CATEGORY_RULES = [
     (r"^zariadenia", r"podstolovy chladic", _SPOTREBICE + "Príprava nápojov | Výčapné zariadenie"),
     (r"^zariadenia", r"", _SPOTREBICE + "Príslušenstvo ku kuchynským spotrebičom | Príslušenstvo k výčapným zariadeniam"),
 ]
-# služby – do produktových feedov nepatria
-SERVICE_RE = re.compile(r"^pren[aá]jom\b", re.I)
+# služby a zálohy – do produktových feedov nepatria
+SERVICE_RE = re.compile(r"^(pren[aá]jom\b|z[aá]lohovan)", re.I)
 # ---------------------------------------------------------------------------
 
 LD_RE = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S | re.I)
@@ -213,6 +213,10 @@ def brand_for(p: dict) -> str:
     return next((b for b in KNOWN_BRANDS if re.search(rf"(?<!\w){re.escape(plain(b))}(?!\w)", name)), "")
 
 
+def is_keg(p: dict) -> bool:
+    return bool(KEG_RE.search(p["name"])) or any("sud" in c.lower() for c in p["categories"])
+
+
 def keep(p: dict) -> tuple[bool, str]:
     if not p["id"] or not p["name"]:
         return False, "chýba ID/názov"
@@ -222,8 +226,6 @@ def keep(p: dict) -> tuple[bool, str]:
         return False, "chýba obrázok"
     if ONLY_IN_STOCK and not p["in_stock"]:
         return False, "nie je skladom"
-    if EXCLUDE_KEGS and (KEG_RE.search(p["name"]) or any("sud" in c.lower() for c in p["categories"])):
-        return False, "sud"
     if SERVICE_RE.search(p["name"]):
         return False, "služba"
     return True, ""
@@ -373,19 +375,21 @@ def main() -> int:
             skipped[why] = skipped.get(why, 0) + 1
     kept.sort(key=lambda p: p["name"])
 
-    write_heureka(kept, out_dir / "heureka.xml")
+    heureka = kept if HEUREKA_KEGS else [p for p in kept if not is_keg(p)]
+    write_heureka(heureka, out_dir / "heureka.xml")
     write_google(kept, out_dir / "google.xml")
 
     report = {
         "vygenerovane": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "v_sitemap": len(urls),
         "nacitane": len(parsed),
-        "vo_feede": len(kept),
-        "heureka_bez_kategorie": [p["name"] for p in kept if not heureka_category(p)],
+        "vo_feede_heureka": len(heureka),
+        "vo_feede_google": len(kept),
+        "heureka_bez_kategorie": [p["name"] for p in heureka if not heureka_category(p)],
         "vynechane": skipped,
         "skladom_ale_chyba_cena_alebo_obrazok": sorted(
             f"{p['name']} – {keep(p)[1]}" for p in parsed
-            if p["in_stock"] and keep(p)[1] in ("nulová cena", "chýba obrázok") and not KEG_RE.search(p["name"])
+            if p["in_stock"] and keep(p)[1] in ("nulová cena", "chýba obrázok")
         ),
         "dostupnost_na_webe": {k: sum(1 for p in parsed if p["avail_text"] == k) for k in sorted({p["avail_text"] for p in parsed})},
         "chyby": len(errors),
